@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: aivc-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    preDeployCommand: python -m app.migrate
+    healthCheckPath: /api/v1/ready
+    plan: starter
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: AUTH_REQUIRED
+        value: "true"
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: FRONTEND_ORIGINS
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_BASE_URL
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: STT_PROVIDER
+        value: openai
+      - key: STT_MODEL
+        sync: false
