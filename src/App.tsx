@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { APIRequestError, del, get, post } from './api'
+import {
+  createTranscriptAccumulator,
+  runTranscription,
+  type TranscriptAccumulatorState,
+  type TranscriptionInput,
+  type TranscriptionResult,
+  type Transcriber,
+} from './transcription'
 import './App.css'
 
 type Message = {
@@ -51,10 +59,6 @@ type SessionResponse = {
   notes: Note[]
 }
 
-type TranscriptionResponse = {
-  text: string
-}
-
 type BrowserSpeechRecognitionResult = {
   transcript: string
 }
@@ -89,6 +93,28 @@ function getBrowserSpeechRecognition(): BrowserSpeechRecognitionConstructor | un
   return browserWindow.SpeechRecognition ?? browserWindow.webkitSpeechRecognition
 }
 
+const apiTranscriber: Transcriber = {
+  async transcribe({ audio, language, signal }: TranscriptionInput): Promise<TranscriptionResult> {
+    const audioDataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => {
+        if (typeof reader.result === 'string') resolve(reader.result)
+        else reject(new Error('Could not read the voice recording.'))
+      }
+      reader.onerror = () => reject(new Error('Could not read the voice recording.'))
+      reader.readAsDataURL(audio)
+    })
+    const result = await post<TranscriptionResult>('/api/v1/voice/transcribe', {
+      audio_data_url: audioDataUrl,
+      language,
+    })
+    if (signal?.aborted) {
+      throw new DOMException('Transcription was cancelled.', 'AbortError')
+    }
+    return result
+  },
+}
+
 const SESSION_STORAGE_KEY = 'aivc-session-id'
 
 function App() {
@@ -110,6 +136,10 @@ function App() {
   const [isListening, setIsListening] = useState(false)
   const [isStartingRecording, setIsStartingRecording] = useState(false)
   const [isTranscribing, setIsTranscribing] = useState(false)
+  const [transcriptState, setTranscriptState] = useState<TranscriptAccumulatorState>({
+    status: 'idle',
+    segments: [],
+  })
   const [allowBrowserDictation, setAllowBrowserDictation] = useState(false)
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [health, setHealth] = useState<HealthStatus | null>(null)
@@ -210,7 +240,8 @@ function App() {
     setPlan(null)
     setIsSending(true)
     setInput('')
-    setMessages((current) => [...current, { id: crypto.randomUUID(), role: 'user', content: message }])
+    const userMessageId = crypto.randomUUID()
+    setMessages((current) => [...current, { id: userMessageId, role: 'user', content: message }])
 
     try {
       let submittedContextId = contextId ?? undefined
@@ -244,6 +275,8 @@ function App() {
         speakMessage(answer)
       }
     } catch (requestError) {
+      setInput(message)
+      setMessages((current) => current.filter((entry) => entry.id !== userMessageId))
       if (requestError instanceof APIRequestError && requestError.code === 'CONTEXT_NOT_FOUND') {
         setContextId(null)
       }
@@ -371,24 +404,20 @@ function App() {
     setIsTranscribing(true)
     setError('')
     try {
-      const audioDataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => {
-          if (typeof reader.result === 'string') resolve(reader.result)
-          else reject(new Error('Could not read the voice recording.'))
-        }
-        reader.onerror = () => reject(new Error('Could not read the voice recording.'))
-        reader.readAsDataURL(blob)
-      })
-      const result = await post<TranscriptionResponse>('/api/v1/voice/transcribe', {
-        audio_data_url: audioDataUrl,
-        language: 'en',
-      })
-      if (!result.text.trim()) {
-        throw new Error('No speech was detected. Try again or type your message.')
+      const accumulator = createTranscriptAccumulator()
+      const result = await runTranscription(
+        { audio: blob, language: 'en' },
+        apiTranscriber,
+        accumulator,
+        (state) => {
+          if (mountedRef.current) setTranscriptState(state)
+        },
+      )
+      if (result.status !== 'completed') {
+        throw new Error('Transcription did not complete successfully.')
       }
       if (mountedRef.current) {
-        setInput(result.text.trim())
+        setInput(result.text)
         inputRef.current?.focus()
       }
     } catch (transcriptionError) {
@@ -787,6 +816,14 @@ function App() {
               </button>
             </div>
           </form>
+          {transcriptState.status === 'collecting' && (
+            <p className="composer-note" role="status">Assembling transcript…</p>
+          )}
+          {transcriptState.status === 'completed' && transcriptState.confidence !== null && (
+            <p className="composer-note" role="status">
+              Transcript confidence: {Math.round(transcriptState.confidence * 100)}%
+            </p>
+          )}
           {!health?.stt_configured && getBrowserSpeechRecognition() && (
             <label className="browser-dictation-toggle">
               <input

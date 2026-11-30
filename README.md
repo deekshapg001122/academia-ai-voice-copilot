@@ -47,15 +47,26 @@ The demo does not continuously capture a screen, persist screenshots or voice re
 
 The API health check is at `http://localhost:8000/api/v1/health`. An unset provider key is reported explicitly as `AI setup needed`, and chat requests return a configuration error rather than a fake answer.
 
-### Local chat and screen understanding with Ollama
+### Hosted OpenAI-compatible provider for local development
 
-This project is configured for Ollama locally. Ollama and its vision-capable model must be running/installed before the app can answer. Install Ollama from [ollama.com/download](https://ollama.com/download), then download the small vision-capable model:
+To get AI replies without installing a local model, configure `backend/.env` with your provider's API key, base URL, and model. For OpenAI, use `LLM_BASE_URL=https://api.openai.com/v1` and `LLM_MODEL=gpt-4o-mini`. Keep the key only in `backend/.env`, then restart the FastAPI server. The default local transcription setting remains `STT_PROVIDER=local`, so microphone audio is processed on the backend computer.
+
+### Optional local chat with Ollama
+
+Ollama is an alternative if you prefer local AI. Install Ollama from [ollama.com/download](https://ollama.com/download), then download the small text chat model:
 
 ```powershell
-ollama pull qwen3-vl:2b
+ollama pull qwen3:0.6b
 ```
 
-In `backend\.env`, use `LLM_API_KEY=ollama`, `LLM_BASE_URL=http://localhost:11434/v1`, and `LLM_MODEL=qwen3-vl:2b`. For offline voice transcription, also use `STT_PROVIDER=local` and `LOCAL_STT_MODEL=tiny`, then install the backend requirements so `faster-whisper` is available. The small multilingual Whisper model downloads on the first voice request and runs on CPU using int8. Audio is processed locally; the first model download requires an internet connection. This computer has limited memory, so avoid loading the Ollama model and Whisper model at the same time if the system becomes slow. Keep Ollama running for chat. The Ollama API key value is a local placeholder and is not a paid credential.
+In `backend\.env`, use `LLM_API_KEY=ollama`, `LLM_BASE_URL=http://localhost:11434/v1`, and `LLM_MODEL=qwen3:0.6b`. This smaller text-only model is suited to voice and typed chat; the co-pilot answers concisely by default and expands when asked. For screen-image questions, use a vision-capable model such as `qwen3-vl:2b` instead. For offline voice transcription, also use `STT_PROVIDER=local` and `LOCAL_STT_MODEL=tiny`, then install the backend requirements so `faster-whisper` is available. The small multilingual Whisper model downloads on the first voice request and runs on CPU using int8. Audio is processed locally; the first model download requires an internet connection. This computer has limited memory, so avoid loading the Ollama model and Whisper model at the same time if the system becomes slow. Keep Ollama running for chat. The Ollama API key value is a local placeholder and is not a paid credential.
+
+To reduce cold-start delay, preload the chat model and keep it in memory for 30 minutes after use (about 1 GB of RAM while loaded):
+
+```powershell
+$body = @{ model = "qwen3:0.6b"; prompt = ""; stream = $false; keep_alive = "30m" } | ConvertTo-Json
+Invoke-RestMethod -Uri "http://localhost:11434/api/generate" -Method Post -ContentType "application/json" -Body $body | Out-Null
+```
 
 ## Managed production target (not deployed yet)
 
@@ -86,7 +97,7 @@ Create a Supabase project, enable email/password sign-in, and add the Vercel pro
 
 Do not put a provider API key, Supabase service-role key, or database password in `VITE_*` variables, frontend files, or chat. Enter secrets only in the provider's private dashboard. Ollama at `localhost:11434` is only reachable from the computer running Ollama; it cannot provide chat to a cloud Render service.
 
-**Cloud deployment is prepared, not yet deployed or validated.** This workspace has no Supabase, Vercel, Render, domain, or hosted-provider credentials, and it is not connected to a Git repository, so it cannot create cloud resources or perform a real external-provider smoke test. Complete the provider setup below, then verify `/api/v1/ready`, sign-up/sign-in, chat, transcription, session isolation between two accounts, and approved note creation before sharing the URL. Chat and hosted transcription currently use the same `LLM_BASE_URL` and `LLM_API_KEY`; choose a provider that supports both the configured vision-capable chat model and its audio transcription endpoint. A public deployment is not complete until these checks pass.
+**Cloud deployment is prepared, not yet deployed or validated.** The source is in the private [GitHub repository](https://github.com/deekshapg001122/academia-ai-voice-copilot), but this workspace has no configured Supabase project/database, Vercel or Render project, or hosted-provider credentials, so it cannot complete deployment or run a real external-provider smoke test. Complete the provider setup below, then verify `/api/v1/ready`, sign-up/sign-in, chat, transcription, session isolation between two accounts, and approved note creation before sharing the URL. Chat and hosted transcription currently use the same `LLM_BASE_URL` and `LLM_API_KEY`; choose a provider that supports both the configured vision-capable chat model and its audio transcription endpoint. A public deployment is not complete until these checks pass.
 
 ## Seven workstreams compressed into two days
 
@@ -116,6 +127,12 @@ This is a frontend/backend web implementation, not a claim that every multi-week
 - `DELETE /api/v1/sessions/{session_id}/conversation` (clears that session's conversation, screen context, and pending actions)
 
 Interactive API documentation is available at `http://localhost:8000/docs` when the backend is running.
+
+The transcription response includes the complete `text` plus a `segments` array. Each segment has `text`, optional `confidence` (`0`–`1`, or `null`), and `timing` with `start_seconds` and `end_seconds`. The current transcription providers return full text only, so `segments` is empty until a provider supplies segment-level data. Frontend contracts and accumulator state/event types are in `src/transcription.ts`.
+
+The frontend transcription pipeline uses `runTranscription` to pass audio through an injectable `Transcriber` and the transcript accumulator. `FakeTranscriber` accepts deterministic text/segment fixtures for development and tests. Aggregate confidence is a word-count-weighted mean of segment confidence values supplied by the transcriber; it remains unavailable (`null`) when no segment scores are provided.
+
+Run transcription unit and integration tests with `npm test`. Segment timings must be ordered; overlaps fail transcription explicitly, while gaps and adjacent segments are preserved. Run the 10,000-segment accumulator benchmark with `npm run benchmark:transcription`; it reports elapsed time and throughput without imposing a machine-dependent pass/fail threshold.
 
 ## Checks
 
