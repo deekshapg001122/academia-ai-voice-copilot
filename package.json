@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --experimental-strip-types --test tests/transcription.test.js",
+    "benchmark:transcription": "node --experimental-strip-types scripts/transcription-benchmark.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.118.0",

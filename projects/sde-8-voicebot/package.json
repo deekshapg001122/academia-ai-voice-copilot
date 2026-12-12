@@ -1,0 +1,24 @@
+{
+  "name": "acd-voicebot-transcripts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "test": "vitest run",
+    "demo:mock": "tsx src/demo.ts",
+    "demo:d15-30": "tsx src/demo-d15-30.ts",
+    "benchmark:latency": "tsx scripts/benchmark-latency.ts"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "tsx": "^4.20.5",
+    "typescript": "^5.8.3",
+    "vitest": "^4.1.12"
+  }
+}

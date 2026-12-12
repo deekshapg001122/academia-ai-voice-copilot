@@ -262,7 +262,10 @@ class APIContractTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"text": "hello from offline speech"})
+        self.assertEqual(
+            response.json(),
+            {"text": "hello from offline speech", "segments": []},
+        )
 
     def test_voice_transcription_reports_local_model_failure(self) -> None:
         with (
@@ -313,7 +316,10 @@ class APIContractTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"text": "explain the error"})
+        self.assertEqual(
+            response.json(),
+            {"text": "explain the error", "segments": []},
+        )
         self.assertEqual(
             transcribe.await_args.kwargs,
             {
@@ -389,6 +395,38 @@ class APIContractTests(unittest.TestCase):
                 )
                 self.assertEqual(response.status_code, 422)
                 self.assertEqual(response.json()["error"]["code"], "INVALID_REQUEST")
+
+    def test_transcript_segment_schema_validates_confidence_and_timing(self) -> None:
+        segment = main.TranscriptSegment.model_validate(
+            {
+                "text": "Hello there.",
+                "confidence": 0.94,
+                "timing": {"start_seconds": 0.2, "end_seconds": 1.4},
+            }
+        )
+
+        self.assertEqual(segment.text, "Hello there.")
+        self.assertEqual(segment.confidence, 0.94)
+        self.assertEqual(segment.timing.start_seconds, 0.2)
+        self.assertEqual(segment.timing.end_seconds, 1.4)
+
+    def test_transcript_segment_schema_rejects_invalid_confidence_and_timing(self) -> None:
+        invalid_segments = (
+            {
+                "text": "Hello there.",
+                "confidence": 1.1,
+                "timing": {"start_seconds": 0.2, "end_seconds": 1.4},
+            },
+            {
+                "text": "Hello there.",
+                "confidence": 0.9,
+                "timing": {"start_seconds": 1.4, "end_seconds": 0.2},
+            },
+        )
+        for segment in invalid_segments:
+            with self.subTest(segment=segment):
+                with self.assertRaises(ValueError):
+                    main.TranscriptSegment.model_validate(segment)
 
     def test_invalid_context_returns_standard_error(self) -> None:
         response = client.post("/api/v1/context", json={"session_id": SESSION_ID})
